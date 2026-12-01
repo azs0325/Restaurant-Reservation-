@@ -1,11 +1,7 @@
 """
-queries.py  —  one SQL query per feature of the app.
+One parameterized SQLite SELECT for each restaurant lookup.
 
-Rules:
-  - SELECT only (the app never changes the data).
-  - User input goes in :name placeholders, never pasted into the string.
-  - Label each query with its feature and say if it is simple or advanced
-    (advanced = JOIN, GROUP BY + COUNT/SUM/AVG/MAX/MIN, HAVING, or a subquery).
+The form-choice queries at the end run separately at app startup.
 """
 
 # Feature 1 (simple): A customer can see the menu of a restaurant, cheapest first.
@@ -16,13 +12,13 @@ RESTAURANT_MENU = """
     ORDER BY price
 """
 
-# Feature 2 (advanced: LEFT JOIN + GROUP BY with SUM):
-# A customer can see the total bill of each of their reservations (0 if nothing was ordered).
+# Feature 2 (advanced: JOIN, LEFT JOIN and GROUP BY with SUM):
+# A customer can see the total bill of each of their reservations.
 CUSTOMER_BILLS = """
     SELECT r.reservation_id,
-           res.name                              AS restaurant,
+           res.name                     AS restaurant,
            r.start_time,
-           COALESCE(SUM(o.quantity * m.price), 0) AS total_price
+           COALESCE(SUM(o.quantity * m.price), 0.0) AS total_price
     FROM reservations r
     JOIN customers   c   ON c.customer_id     = r.customer_id
     JOIN restaurants res ON res.restaurant_id = r.restaurant_id
@@ -33,9 +29,7 @@ CUSTOMER_BILLS = """
     ORDER BY r.start_time
 """
 
-# Zeta's Feature 1 (advanced: JOIN): Restaurants Offering a Specific Dietary Tag
-# A customer can find all restaurants that offer a chosen dietary tag (such
-# as 'vegan', 'vegetarian', or 'halal'), ordered alphabetically by restaurant name.
+# Feature 3 (advanced: JOIN): Restaurants with a selected dietary tag.
 
 RESTAURANTS_BY_DIETARY_TAG = """
     SELECT r.restaurant_id,
@@ -47,10 +41,7 @@ RESTAURANTS_BY_DIETARY_TAG = """
     WHERE LOWER(d.tag) = LOWER(:tag)
     ORDER BY r.name ASC
 """
-# Zeta's Feature 2 (advanced: NOT EXISTS): Menu Items Free of a Specific Allergen
-# A customer can see menu items at a chosen restaurant that do not 
-# contain a specific allergen (such as 'peanut', 'dairy', or 'shellfish'),
-# including items that have no allergen entries recorded.
+# Feature 4 (advanced: NOT EXISTS): Menu items without a matching recorded allergen.
 MENU_ITEMS_WITHOUT_ALLERGEN = """
     SELECT m.menu_item_id,
            m.name,
@@ -66,9 +57,7 @@ MENU_ITEMS_WITHOUT_ALLERGEN = """
     ORDER BY m.price ASC, m.name ASC
 """
 
-# Zeta's Feature 3 (simple):A manager or staff member can view the
-# roster of staff at a specific restaurant (:restaurant_id), showing 
-# each person's ID, name, role, and hire date.
+# Feature 5 (simple): View the staff roster for a restaurant.
 STAFF_ROSTER_BY_RESTAURANT = """
     SELECT staff_id,
            name,
@@ -79,8 +68,7 @@ STAFF_ROSTER_BY_RESTAURANT = """
     ORDER BY role ASC, hire_date ASC, name ASC
 """
 
-# Zeta's Feature 4 (simple): Price Range Filter for Menu Items
-# Filters menu items within a price range at a specific restaurant 
+# Feature 6 (simple): Filter a restaurant's menu by an inclusive price range.
 RESTAURANT_MENU_BY_PRICE_RANGE = """
     SELECT menu_item_id,
            name,
@@ -92,9 +80,7 @@ RESTAURANT_MENU_BY_PRICE_RANGE = """
     ORDER BY price ASC, name ASC
 """
 
-# TODO: add the remaining features (at least 8 in total, at least 4 advanced).
-
-# Unpopular menu items for a certain restaurant on completed reservations ADV
+# Feature 7 (advanced: NOT EXISTS and JOIN): Items never ordered in completed reservations.
 UNSOLD_MENU_ITEMS_AT_RESTAURANT = """
     SELECT m.menu_item_id,
            m.name,
@@ -111,7 +97,7 @@ UNSOLD_MENU_ITEMS_AT_RESTAURANT = """
     ORDER BY m.price ASC, m.name ASC
 """
 
-# Untried dishes at a restaurant for a certain customer ADV
+# Feature 8 (advanced: EXISTS, NOT EXISTS and JOIN): Dishes a customer has yet to order in a completed reservation.
 UNTRIED_ITEMS_AT_RESTAURANT = """
     SELECT m.menu_item_id,
            m.name,
@@ -135,7 +121,7 @@ UNTRIED_ITEMS_AT_RESTAURANT = """
     ORDER BY m.price ASC, m.name ASC
 """
 
-# Tables for a certain restaurant with a certain party size SIMPLE
+# Feature 9 (simple): Find tables with enough seats for a party.
 SUITABLE_TABLES_FOR_PARTY = """
     SELECT table_label,
            seats,
@@ -146,13 +132,44 @@ SUITABLE_TABLES_FOR_PARTY = """
     ORDER BY seats ASC, table_label ASC
 """
 
-# Find a dish by a given keyword (ex. chicken, lasagna etc) SIMPLE
+# Feature 10 (simple): Find dishes with a keyword in their name.
 SEARCH_DISHES_BY_KEYWORD = """
     SELECT menu_item_id,
            restaurant_id,
            name,
            price
     FROM menu_items
-    WHERE LOWER(name) LIKE LOWER(:keyword_pattern)
+    WHERE LOWER(name) LIKE LOWER(:keyword_pattern) ESCAPE '\\'
     ORDER BY price ASC, name ASC
 """
+
+# Form choices only. These are loaded once at startup, outside feature requests.
+CATALOG_QUERIES = {
+    "restaurant_id": """
+        SELECT restaurant_id, name || ' · ' || city
+        FROM restaurants
+        ORDER BY name COLLATE NOCASE, city, restaurant_id
+    """,
+    "email": """
+        SELECT email,
+               first_name || ' ' || last_name ||
+               CASE
+                   WHEN COUNT(*) OVER (
+                       PARTITION BY first_name COLLATE NOCASE, last_name COLLATE NOCASE
+                   ) > 1 THEN ' · ' || email
+                   ELSE ''
+               END
+        FROM customers
+        ORDER BY first_name COLLATE NOCASE, last_name COLLATE NOCASE, email
+    """,
+    "tag": """
+        SELECT DISTINCT LOWER(tag), UPPER(SUBSTR(tag, 1, 1)) || LOWER(SUBSTR(tag, 2))
+        FROM restaurant_dietary_tags
+        ORDER BY LOWER(tag)
+    """,
+    "allergen": """
+        SELECT DISTINCT LOWER(allergen), UPPER(SUBSTR(allergen, 1, 1)) || LOWER(SUBSTR(allergen, 2))
+        FROM menu_item_allergens
+        ORDER BY LOWER(allergen)
+    """,
+}

@@ -1,55 +1,59 @@
 # Restaurant Reservations
 
-![Banner](banner.png)
+A read-only restaurant lookup app for HKU COMP3278. Browse menus and dietary tags, check table capacity and reservation bills, and look up staff and ordering history using the sample database.
 
-A small app that looks up restaurant bookings, tables, staff, and orders from a SQLite database. Built for COMP3278 (Introduction to Database Management Systems), University of Hong Kong.
+## Setup
 
-This is Option B from the project guidelines: our own Python app, built from scratch. The app reads its data only from `database/app.db`. Each feature runs one `SELECT` query, and user input is passed as parameters (`:name`). The app never inserts, updates, or deletes data.
+Use Python 3.10 or newer and the SQLite command-line tool. Run the following from the project folder.
 
-## Project structure
+1. Create and activate a virtual environment.
 
-```
-Restaurant-Reservation-/
-├── README.md
-├── requirements.txt
-├── banner.png
-├── er_diagram.png      # ER diagram
-├── app/
-│   ├── app.py          # Flask routes
-│   └── queries.py      # one SQL query per feature
-├── database/
-│   ├── schema.sql      # CREATE TABLE statements
-│   ├── seed.sql        # sample data
-│   ├── build.sql       # builds app.db
-│   └── app.db          # generated database
-├── report.pdf
-└── video.mp4           
-```
+   **macOS or Linux**
 
-## Requirements
+   ```sh
+   python3 -m venv .venv
+   source .venv/bin/activate
+   ```
 
-- Python 3.10 or newer
-- The `sqlite3` command line tool
-  - macOS: already installed.
-  - Windows: download `sqlite3.exe` from sqlite.org and place it in the project folder.
+   **Windows PowerShell**
 
-## Setup and run
+   ```powershell
+   py -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+   ```
 
-**1. Build the database** (run again after any change to schema.sql or seed.sql):
+2. Install the dependencies.
 
-```bash
+   ```sh
+   python -m pip install -r requirements.txt
+   ```
+
+3. Start the app using one command.
+
+   ```sh
+   python app/app.py
+   ```
+
+   Open [http://127.0.0.1:5050](http://127.0.0.1:5050) in a browser. The app runs locally and requires no account or external service.
+
+## Build the database
+
+The included `database/app.db` was built from `database/schema.sql` and `database/seed.sql`. After changing either SQL file, stop the app, run the course build command from the project folder, then restart it.
+
+```sh
 sqlite3 -bail :memory: ".read database/build.sql"
 ```
 
-It should end with `Done: database/app.db was built from schema.sql and seed.sql.`
+If `sqlite3` is unavailable on Windows, place `sqlite3.exe` in the project folder and use `.\sqlite3.exe` in place of `sqlite3` above.
 
-**2. Install packages and start the app:**
+## Try the app
 
-```bash
-pip install -r requirements.txt
-python app/app.py
-```
+- Open **Restaurant menu** and select **Golden Lotus** to see its dishes sorted by price.
+- Open **Dietary tags** and select **Vegan** to find **Green Fork** using a join.
+- Open **Dish search** and enter **noodle** to find **Wonton Noodle Soup**.
 
-## ER diagram
+Click a result column heading to sort, choose 10/25/50 rows per page and click **Apply**, or use **Download CSV** to export all returned rows (up to 500), including other pages. These controls work without JavaScript.
 
-![ER diagram](er_diagram.png)
+## Implementation
+
+This is the project’s Option B Flask app. Each feature runs one parameterized result query from [`app/queries.py`](app/queries.py) against `database/app.db`. The app opens SQLite in read-only mode. See the [ER diagram](er_diagram.png) and [schema](database/schema.sql) for the database design.

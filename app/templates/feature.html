@@ -1,0 +1,146 @@
+{% extends 'base.html' %}
+
+{% macro field_attributes(field, field_error) -%}
+    id="field-{{ field.name }}" name="{{ field.name }}"
+    {% if field.required %}required{% endif %}
+    {% if field_error %}aria-invalid="true"{% endif %}
+    {% if field.hint or field_error %}
+        aria-describedby="{% if field.hint %}hint-{{ field.name }}{% endif %}{% if field.hint and field_error %} {% endif %}{% if field_error %}error-{{ field.name }}{% endif %}"
+    {% endif %}
+    {% if not database_ready %}disabled{% endif %}
+{%- endmacro %}
+
+{% block title %}{{ feature.title }} · Restaurant Reservations{% endblock %}
+
+{% block content %}
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+        {% set group_anchor = 'group-' ~ (feature.group|lower|replace(' ', '-')) %}
+        <a href="{{ url_for('index', _anchor=group_anchor) }}"><span aria-hidden="true">←</span> {{ feature.group }}</a>
+    </nav>
+
+    <header class="feature-heading">
+        <h1>{{ feature.title }}</h1>
+        <p>{{ feature.description }}</p>
+    </header>
+
+    <form class="filters filter-form" aria-label="Filters" action="{{ url_for('feature', slug=feature.slug) }}" method="get">
+        {% for field in feature.fields %}
+            {% set field_error = field_errors.get(field.name) %}
+            {% set field_value = values.get(field.name, '') %}
+            <div class="field">
+                <label for="field-{{ field.name }}">{{ field.label }}</label>
+                {% if field.type == 'select' %}
+                    <div class="select-field">
+                        <select {{ field_attributes(field, field_error) }}>
+                            <option value=""{% if not field_value %} selected{% endif %}>{{ field.placeholder or 'Choose an option' }}</option>
+                            {% for option_value, option_label in field.options %}
+                                <option value="{{ option_value }}"{% if field_value|string == option_value|string %} selected{% endif %}>{{ option_label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                {% else %}
+                    <input {{ field_attributes(field, field_error) }} type="{{ field.type }}" value="{{ field_value }}"
+                        {% if field.placeholder %}placeholder="{{ field.placeholder }}"{% endif %}
+                        {% if field.type == 'number' %}
+                            {% if field.min is not none %}min="{{ field.min }}"{% endif %}
+                            {% if field.max is not none %}max="{{ field.max }}"{% endif %}
+                            {% if field.step is not none %}step="{{ field.step }}"{% endif %}
+                        {% endif %}>
+                {% endif %}
+                {% if field.hint %}<div class="field-hint" id="hint-{{ field.name }}">{{ field.hint }}</div>{% endif %}
+                {% if field_error %}<div class="field-error" id="error-{{ field.name }}">{{ field_error }}</div>{% endif %}
+            </div>
+        {% endfor %}
+        <div class="filter-actions">
+            <button class="button" type="submit"{% if not database_ready %} disabled{% endif %}>Show results</button>
+            {% if submitted %}<a class="reset" href="{{ url_for('feature', slug=feature.slug) }}">Clear filters</a>{% endif %}
+        </div>
+    </form>
+
+    <section class="result-panel" aria-labelledby="results-title">
+        <div class="result-heading">
+            <h2 id="results-title">Results</h2>
+            {% if submitted and not error and not field_errors and rows %}
+                {% if feature.slug == 'customer-bills' and not truncated %}
+                    <div class="bill-summary">
+                        <span class="summary-value">{{ total }}</span>
+                        <span class="summary-label">{{ 'reservation' if total == 1 else 'reservations' }}</span>
+                    </div>
+                {% else %}
+                    <span class="result-count">{{ total }} {% if total == 1 %}match{% else %}matches{% endif %}{% if truncated %} shown{% endif %}</span>
+                {% endif %}
+            {% endif %}
+        </div>
+
+        {% if error or field_errors %}
+            <p class="alert" role="alert">{{ error or 'Check the highlighted filters and try again.' }}</p>
+        {% elif not submitted %}
+            <p class="empty-state">Set your filters to see results.</p>
+        {% elif not rows %}
+            <div class="empty-state">
+                <p>No matches</p>
+                <p>Try changing your filters.</p>
+            </div>
+        {% else %}
+            <form class="table-controls" method="get" action="{{ url_for('feature', slug=feature.slug) }}">
+                {% for name, value in values.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+                {% if sort is not none %}<input type="hidden" name="sort" value="{{ sort }}"><input type="hidden" name="order" value="{{ order }}">{% endif %}
+                <label for="page-size">Rows per page
+                    <select id="page-size" name="per_page">
+                        {% for size in (10, 25, 50) %}<option value="{{ size }}"{% if size == per_page %} selected{% endif %}>{{ size }}</option>{% endfor %}
+                    </select>
+                </label>
+                <button class="button" type="submit">Apply</button>
+                <a class="button" id="download-csv" href="{{ result_url(download='csv') }}" title="Download all {{ total }} returned rows">Download CSV</a>
+            </form>
+            {% if truncated %}<p class="field-hint">Showing the first {{ total }} results. Narrow your filters to see more.</p>{% endif %}
+            <div class="table-wrap" role="region" aria-label="Lookup results" tabindex="0">
+                <table>
+                    <thead>
+                        <tr>
+                            {% for column in columns %}
+                                <th scope="col"{% if rows[0][loop.index0] is number %} class="numeric"{% endif %}{% if sort == loop.index0 %} aria-sort="{{ 'descending' if order == 'desc' else 'ascending' }}"{% endif %}>
+                                    <a class="table-sort" aria-label="Sort by {{ column }}" href="{{ result_url(sort=loop.index0, order='desc' if sort == loop.index0 and order == 'asc' else 'asc') }}">
+                                    {%- if column == 'Reservation ID' -%}
+                                        <span class="heading-full">{{ column }}</span>
+                                        <span class="heading-compact" aria-hidden="true">ID</span>
+                                    {%- else -%}
+                                        {{ column }}
+                                    {%- endif -%}
+                                    </a>
+                                </th>
+                            {% endfor %}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for row in rows %}
+                            <tr>
+                                {% for value in row %}
+                                    <td{% if value is number %} class="numeric"{% endif %}>
+                                        {%- if value is none -%}
+                                            <span class="cell-null" title="No value">—</span>
+                                        {%- elif value is float -%}
+                                            {{ '%.2f'|format(value) }}
+                                        {%- elif columns[loop.index0] == 'Start time' and value is string and ' ' in value -%}
+                                            {% set date, time = value.split(' ', 1) %}
+                                            <time datetime="{{ date }}T{{ time }}"><span>{{ date }}</span> <span>{{ time }}</span></time>
+                                        {%- else -%}
+                                            {{ value }}
+                                        {%- endif -%}
+                                    </td>
+                                {% endfor %}
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% if pages > 1 %}
+            <nav class="table-controls" aria-label="Result pages">
+                {% if page > 1 %}<a class="button" href="{{ result_url(page=page - 1) }}" rel="prev">Previous</a>{% else %}<button class="button" type="button" disabled>Previous</button>{% endif %}
+                <span>Page {{ page }} of {{ pages }}</span>
+                {% if page < pages %}<a class="button" href="{{ result_url(page=page + 1) }}" rel="next">Next</a>{% else %}<button class="button" type="button" disabled>Next</button>{% endif %}
+            </nav>
+            {% endif %}
+        {% endif %}
+    </section>
+{% endblock %}

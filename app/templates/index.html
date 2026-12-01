@@ -1,0 +1,29 @@
+{% extends 'base.html' %}
+
+{% block content %}
+    <header class="intro">
+        <h1>Restaurant lookups</h1>
+    </header>
+
+    {% if database_error %}
+        <p class="alert" role="alert">{{ database_error }}</p>
+    {% endif %}
+
+    {% for group_name, items in feature_groups %}
+        {% set group_anchor = 'group-' ~ (group_name|lower|replace(' ', '-')) %}
+        <section class="lookup-group" id="{{ group_anchor }}" aria-labelledby="{{ group_anchor }}-title">
+            <h2 id="{{ group_anchor }}-title">{{ group_name }}</h2>
+            <ul class="lookup-list">
+                {% for item in items %}
+                    <li class="lookup-item">
+                        <a class="lookup-row" href="{{ url_for('feature', slug=item.slug) }}" aria-labelledby="lookup-{{ item.slug }}" aria-describedby="description-{{ item.slug }}">
+                            <span class="lookup-title" id="lookup-{{ item.slug }}">{{ item.title }}</span>
+                            <span class="lookup-description" id="description-{{ item.slug }}">{{ item.description }}</span>
+                            <span class="lookup-arrow" aria-hidden="true">↗</span>
+                        </a>
+                    </li>
+                {% endfor %}
+            </ul>
+        </section>
+    {% endfor %}
+{% endblock %}

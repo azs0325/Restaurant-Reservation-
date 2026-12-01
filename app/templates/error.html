@@ -1,0 +1,11 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ error_title }} · Restaurant Reservations{% endblock %}
+
+{% block content %}
+    <header class="feature-heading standalone-heading">
+        <h1>{{ error_title }}</h1>
+        <p>{{ error }}</p>
+    </header>
+    <a class="button" href="{{ url_for('index') }}">Back to lookups</a>
+{% endblock %}
