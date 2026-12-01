@@ -1,4 +1,4 @@
-# Restaurant Reservations
+# Restaurant Reservations Group 33
 
 A read-only restaurant lookup app for HKU COMP3278. Browse menus and dietary tags, check table capacity and reservation bills, and look up staff and ordering history using the sample database.
 
