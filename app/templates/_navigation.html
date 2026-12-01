@@ -1,0 +1,6 @@
+<nav class="masthead-nav" aria-label="Lookup groups">
+    {% for group_name, _ in feature_groups %}
+        {% set group_anchor = 'group-' ~ (group_name|lower|replace(' ', '-')) %}
+        <a href="{{ url_for('index', _anchor=group_anchor) }}"{% if feature and feature.group == group_name %} aria-current="location"{% endif %}>{{ group_name }}</a>
+    {% endfor %}
+</nav>

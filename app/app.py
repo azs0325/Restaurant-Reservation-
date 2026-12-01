@@ -1,277 +1,265 @@
-"""
-=======================================================================
- app.py  —  the BACKEND of your app
-=======================================================================
- You normally do NOT need to edit this file.
+"""Local restaurant reservation lookups for COMP3278."""
 
-   Your SQL ............ app/queries.py
-   Your database ....... database/app.db, which you build yourself from
-                         database/schema.sql and database/seed.sql
-                         (see README.md, section 3)
-   The page layouts .... app/templates/*.html  (changing them is optional)
-
- Start the app:  in a terminal in the kit folder, type  bash start_mac.command  (macOS)
-                or  start_windows.bat  (Windows)
-=======================================================================
-"""
 import argparse
-import re
-import socket
+import math
 import sqlite3
-import sys
-import threading
-import webbrowser
 from contextlib import closing
-from pathlib import Path
+from dataclasses import dataclass, replace
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-from flask import Flask, abort, g, render_template, request
+from flask import Flask, abort, render_template, request
 
 import db
-import kit
-
-app = Flask(__name__)
-app.config["TEMPLATES_AUTO_RELOAD"] = True
-
-MAX_RESULT_ROWS = 500    # rows shown as the result of a feature
-
-MYSQL_FUNCTIONS = ("SQLite names some functions differently from MySQL: use DATE('now', 'localtime') instead of "
-                   "CURDATE(), DATETIME('now', 'localtime') instead of NOW(), STRFTIME('%Y', d) instead of YEAR(d), "
-                   "JULIANDAY(a) - JULIANDAY(b) instead of DATEDIFF(a, b), and a || b instead of CONCAT(a, b).")
-REBUILD = "build the database again (README.md, section 3)"
-
-# (text in the error message, hint) - the first match wins.
-HINTS = [
-    ("readonly database",
-     "This app only runs queries (SELECT). It cannot add, change or delete data: put INSERT statements "
-     f"in seed.sql and {REBUILD}."),
-    ("interrupted",
-     f"The query took longer than {db.QUERY_SECONDS} seconds and was stopped. Check your JOIN conditions: "
-     "a JOIN without a correct ON condition combines every row with every other row."),
-    ("no such table",
-     f"That table is not in database/app.db. Check the spelling. If you changed schema.sql, {REBUILD}."),
-    ("no such column",
-     f"That column is not in database/app.db. Check the spelling. If you changed schema.sql, {REBUILD}. "
-     "If the word is meant to be text, put it in 'single quotes'."),
-    ("no such function", MYSQL_FUNCTIONS),
-    ('unrecognized token: "#"', "In SQL, comments start with -- (two dashes), not #."),
-    ("unrecognized token",
-     "SQLite found a character it does not understand. Check for curly quotes (“ ” ‘ ’) pasted from Word "
-     "or a PDF, and for an unclosed 'quote'."),
-    ("syntax error",
-     "SQLite could not read the query. Look just before the word mentioned: usually a missing or extra "
-     "comma, a missing bracket, text without 'single quotes', or a misspelled keyword."),
-    ("did not supply a value for binding parameter",
-     "The SQL uses a :name that has no matching Field(...) in queries.py. Add the Field or fix the spelling."),
-    ("one statement at a time", "Each Feature may contain only ONE query. Remove the extra statement."),
-    ("database is locked",
-     "Another program is changing database/app.db right now (the build command, or DB Browser for SQLite "
-     "with unsaved changes). Wait for it to finish, or click “Write Changes” in DB Browser, then try again."),
-    ("file is not a database",
-     f"database/app.db is not an SQLite database. Delete it and {REBUILD}."),
-]
+import queries
 
 
-CURLY_QUOTES = ("SQLite found a curly quote (“ ” ‘ ’), usually pasted from Word or a PDF. "
-                "Retype the quotes in VS Code as straight quotes: 'text' for text values.")
+MAX_RESULT_ROWS = 500
+SQLITE_MAX_INTEGER = 2**63 - 1
 
 
-def hint_for(message):
-    if any(q in message for q in "“”‘’"):
-        return CURLY_QUOTES
-    for needle, hint in HINTS:
-        if needle.lower() in message.lower():
-            return hint
-    return ""
+@dataclass(frozen=True)
+class Field:
+    name: str
+    label: str
+    type: str
+    placeholder: str = ""
+    hint: str = ""
+    required: bool = True
+    min: int | None = None
+    max: int | None = None
+    step: str | None = None
+    options: tuple = ()
 
 
-def loaded():
-    """app/queries.py, read fresh once per page view."""
-    if "loaded" not in g:
-        g.loaded = kit.load_queries()
-    return g.loaded
+@dataclass(frozen=True)
+class Feature:
+    slug: str
+    title: str
+    description: str
+    group: str
+    advanced: bool
+    fields: tuple[Field, ...]
+    sql: str
+    columns: tuple[str, ...]
 
 
-@app.template_filter("show")
-def show_value(value):
-    """How a value from the database appears on the page."""
-    if isinstance(value, float) and not value.is_integer():
-        return f"{value:.6f}".rstrip("0")
-    return value
+RESTAURANT = Field("restaurant_id", "Restaurant", "select", "Choose a restaurant")
+CUSTOMER = Field("email", "Customer", "select", "Choose a customer")
+DIETARY_TAG = Field("tag", "Dietary tag", "select", "Choose a tag")
+ALLERGEN = Field("allergen", "Allergen", "select", "Choose an allergen")
+MIN_PRICE = Field("min_price", "Minimum price", "number", "e.g. 0", min=0, step="any")
+MAX_PRICE = Field("max_price", "Maximum price", "number", "e.g. 100", min=0, step="any")
+PARTY_SIZE = Field("party_size", "Party size", "number", "e.g. 4", min=1, step="1")
+KEYWORD = Field("keyword", "Dish name", "text", "e.g. noodle")
+MENU_ITEM_COLUMNS = ("Item ID", "Dish", "Price")
+GROUPS = ("Dining", "Reservations", "Operations")
+
+FEATURES = (
+    Feature(
+        "restaurant-menu", "Restaurant menu", "Browse a restaurant’s dishes from lowest to highest price.",
+        "Dining", False, (RESTAURANT,), queries.RESTAURANT_MENU, ("Dish", "Price"),
+    ),
+    Feature(
+        "dietary-tags", "Dietary tags", "Find restaurants that list a specific dietary tag.",
+        "Dining", True, (DIETARY_TAG,), queries.RESTAURANTS_BY_DIETARY_TAG, ("Restaurant ID", "Restaurant", "City"),
+    ),
+    Feature(
+        "allergen-filter", "Allergen filter", "Find menu items without a recorded match for the selected allergen.",
+        "Dining", True, (RESTAURANT, ALLERGEN), queries.MENU_ITEMS_WITHOUT_ALLERGEN, MENU_ITEM_COLUMNS,
+    ),
+    Feature(
+        "price-range", "Price range", "Find dishes at a restaurant between two prices.",
+        "Dining", False, (RESTAURANT, MIN_PRICE, MAX_PRICE), queries.RESTAURANT_MENU_BY_PRICE_RANGE, MENU_ITEM_COLUMNS,
+    ),
+    Feature(
+        "dish-search", "Dish search", "Search dish names across restaurant menus.",
+        "Dining", False, (KEYWORD,), queries.SEARCH_DISHES_BY_KEYWORD, ("Item ID", "Restaurant ID", "Dish", "Price"),
+    ),
+    Feature(
+        "customer-bills", "Reservation bills", "See the total for each of a customer’s reservations, including those without orders.",
+        "Reservations", True, (CUSTOMER,), queries.CUSTOMER_BILLS, ("Reservation ID", "Restaurant", "Start time", "Total price"),
+    ),
+    Feature(
+        "tables-for-party", "Tables by party size", "Find tables with enough seats for a group at a restaurant.",
+        "Reservations", False, (RESTAURANT, PARTY_SIZE), queries.SUITABLE_TABLES_FOR_PARTY, ("Table", "Seats", "Zone"),
+    ),
+    Feature(
+        "untried-items", "Untried dishes", "Find dishes a customer has yet to order in a completed reservation.",
+        "Reservations", True, (RESTAURANT, CUSTOMER), queries.UNTRIED_ITEMS_AT_RESTAURANT, MENU_ITEM_COLUMNS,
+    ),
+    Feature(
+        "staff-roster", "Staff roster", "View a restaurant’s staff, roles, and hire dates.",
+        "Operations", False, (RESTAURANT,), queries.STAFF_ROSTER_BY_RESTAURANT, ("Staff ID", "Name", "Role", "Hire date"),
+    ),
+    Feature(
+        "unsold-items", "Unsold dishes", "Find dishes that have never been ordered in a completed reservation.",
+        "Operations", True, (RESTAURANT,), queries.UNSOLD_MENU_ITEMS_AT_RESTAURANT, MENU_ITEM_COLUMNS,
+    ),
+)
 
 
-@app.context_processor
-def common():
-    return {"app_name": loaded().app_name}
+def load_catalog():
+    """Read the fields' choices independently of feature execution."""
+    with closing(db.connect()) as connection:
+        return {
+            field: tuple(connection.execute(sql))
+            for field, sql in queries.CATALOG_QUERIES.items()
+        }
 
 
-@app.before_request
-def need_database():
-    if request.endpoint in ("index", "feature_page") and not db.exists():
-        return render_template("no_database.html", command=db.BUILD_COMMAND), 503
-    return None
+def parse_value(field, raw):
+    if not raw:
+        if field.type == "select":
+            raise ValueError(f"Choose a {field.label.lower()}.")
+        raise ValueError(f"Enter a value for {field.label.lower()}.")
 
+    if field.type == "select":
+        selected = next(
+            (value for value, _ in field.options if str(value).casefold() == raw.casefold()),
+            None,
+        )
+        if selected is None:
+            raise ValueError(f"Choose a {field.label.lower()} from the list.")
+        return selected
 
-def queries_error():
-    return render_template("queries_error.html", error=loaded().error), 500
+    if field.name == "party_size":
+        if not raw.isascii() or not raw.isdecimal() or len(raw) > 19:
+            raise ValueError("Enter a positive whole number.")
+        number = int(raw)
+        if not 1 <= number <= SQLITE_MAX_INTEGER:
+            raise ValueError("Enter a positive whole number the database can store.")
+        return number
 
+    if field.type == "number":
+        try:
+            amount = float(raw)
+        except ValueError:
+            amount = math.nan
+        if not math.isfinite(amount) or amount < 0:
+            raise ValueError("Enter a price of zero or more.")
+        return amount
 
-# ------------------------------------------------------------------ pages
-
-@app.route("/")
-def index():
-    if loaded().error:
-        return queries_error()
-    return render_template("index.html", features=list(enumerate(loaded().features, start=1)))
-
-
-@app.route("/feature/<int:number>")
-def feature_page(number):
-    if loaded().error:
-        return queries_error()
-    features = loaded().features
-    if not 1 <= number <= len(features):
-        abort(404)
-    feature = features[number - 1]
-    values = request.args
-
-    with closing(db.connect()) as conn:
-        options, option_errors = load_options(conn, feature)
-        # A feature without input boxes runs straight away; otherwise it runs when the form is sent.
-        should_run = not feature.fields or any(fld.name in values for fld in feature.fields)
-        run = run_feature(conn, feature, values, options) if should_run else None
-
-    return render_template("feature.html", feature=feature, number=number, options=options,
-                           option_errors=option_errors, values=values, run=run, max_rows=MAX_RESULT_ROWS)
-
-
-def load_options(conn, feature):
-    """Run each Field's options_sql to fill its drop-down list."""
-    options, errors = {}, {}
-    for fld in feature.fields:
-        if fld.options_sql:
-            try:
-                db.limit_time(conn)
-                rows = conn.execute(fld.options_sql).fetchall()
-                options[fld.name] = [(r[0], r[1] if len(r) > 1 else r[0]) for r in rows]
-            except (sqlite3.Error, sqlite3.Warning) as e:
-                errors[fld.name] = f"{e}. {hint_for(str(e))}"
-    return options, errors
-
-
-class InputError(ValueError):
-    pass
-
-
-def convert(fld, raw, choices):
-    """Turn the text typed in the browser into the value given to SQLite."""
-    if choices:
-        for value, _label in choices:
-            if str(value) == raw:
-                return value
-    if fld.type == "number":
-        for kind in (int, float):
-            try:
-                return kind(raw)
-            except ValueError:
-                pass
-        raise InputError(f"“{fld.label}” must be a number.")
-    if fld.type == "date" and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
-        raise InputError(f"“{fld.label}” must be a date like 2026-12-02.")
     return raw
 
 
-def run_feature(conn, feature, values, options):
-    run = {"error": None, "hint": "", "stage": None}
-    params, missing, bad = {}, [], []
-    for fld in feature.fields:
-        raw = values.get(fld.name, "").strip()
-        if raw == "":
-            params[fld.name] = None
-            if fld.required:
-                missing.append(fld.label)
-        else:
-            try:
-                params[fld.name] = convert(fld, raw, options.get(fld.name))
-            except InputError as e:
-                bad.append(str(e))
-    if missing or bad:
-        problems = (["Please fill in: " + ", ".join(missing)] if missing else []) + bad
-        run.update(error=" ".join(problems), stage="input")
-        return run
+def prepare_query(feature, values):
+    parameters = {}
+    errors = {}
+    for field in feature.fields:
+        try:
+            parameters[field.name] = parse_value(field, values[field.name])
+            if field.type == "select":
+                values[field.name] = str(parameters[field.name])
+        except ValueError as exc:
+            errors[field.name] = str(exc)
 
-    if kit.uses_question_marks(feature.sql) and not kit.param_names(feature.sql):
-        params = tuple(params[fld.name] for fld in feature.fields)  # ? placeholders, in field order
+    if errors:
+        return parameters, errors
 
+    if feature.slug == "price-range" and parameters["min_price"] > parameters["max_price"]:
+        errors["max_price"] = "Maximum price must be at least the minimum price."
+
+    if feature.slug == "dish-search":
+        # Treat percent signs, underscores, and backslashes as literal characters.
+        keyword = parameters.pop("keyword")
+        escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        parameters["keyword_pattern"] = f"%{escaped}%"
+
+    return parameters, errors
+
+
+def create_app():
+    app = Flask(__name__)
+    database_error = None
     try:
-        db.limit_time(conn)
-        cur = conn.execute(feature.clean_sql, params)
-        run["columns"] = [d[0] for d in cur.description] if cur.description else []
-        rows = cur.fetchmany(MAX_RESULT_ROWS + 1)
-        run["more"] = len(rows) > MAX_RESULT_ROWS
-        run["rows"] = rows[:MAX_RESULT_ROWS]
-    except (sqlite3.Error, sqlite3.Warning, ValueError) as e:
-        run.update(error=str(e), hint=hint_for(str(e)), stage="database")
-    return run
+        catalog = load_catalog()
+    except sqlite3.Error:
+        catalog = {}
+        database_error = f"Run {db.BUILD_COMMAND} from the project folder, then restart the app."
+
+    features = tuple(
+        replace(
+            feature,
+            fields=tuple(
+                replace(field, options=catalog.get(field.name, ()))
+                for field in feature.fields
+            ),
+        )
+        for feature in FEATURES
+    )
+    feature_by_slug = {feature.slug: feature for feature in features}
+    feature_groups = tuple(
+        (group, tuple(feature for feature in features if feature.group == group))
+        for group in GROUPS
+    )
+
+    @app.context_processor
+    def navigation_context():
+        return {
+            "features": features,
+            "feature_groups": feature_groups,
+            "database_ready": database_error is None,
+            "database_error": database_error,
+        }
+
+    @app.get("/")
+    def index():
+        return render_template("index.html", feature=None)
+
+    @app.get("/feature/<slug>")
+    def feature(slug):
+        selected = feature_by_slug.get(slug)
+        if selected is None:
+            abort(404)
+
+        submitted = bool(request.args)
+        values = {field.name: request.args.get(field.name, "").strip() for field in selected.fields}
+        errors = {}
+        rows = []
+        error = database_error
+        status = 503 if error else 200
+
+        if submitted and error is None:
+            parameters, errors = prepare_query(selected, values)
+            if errors:
+                status = 400
+            else:
+                try:
+                    with closing(db.connect()) as connection:
+                        rows = connection.execute(selected.sql, parameters).fetchmany(MAX_RESULT_ROWS + 1)
+                except sqlite3.Error:
+                    app.logger.exception("Failed to run lookup %s", selected.slug)
+                    error = "The database could not run this lookup. Rebuild it if the problem persists."
+                    status = 503
+
+        return render_template(
+            "feature.html",
+            feature=selected,
+            values=values,
+            rows=rows[:MAX_RESULT_ROWS],
+            columns=selected.columns,
+            error=error,
+            field_errors=errors,
+            submitted=submitted,
+            truncated=len(rows) > MAX_RESULT_ROWS,
+        ), status
+
+    @app.errorhandler(404)
+    def not_found(_error):
+        return render_template(
+            "error.html",
+            feature=None,
+            error_title="Page not found",
+            error="Choose a lookup from the menu or return to the overview.",
+        ), 404
+
+    return app
 
 
-@app.errorhandler(404)
-def not_found(_e):
-    return render_template("not_found.html"), 404
-
-
-# ------------------------------------------------------------------ start-up
-
-def free_port(start):
-    for port in range(start, start + 20):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            try:
-                s.bind(("127.0.0.1", port))
-                return port
-            except OSError:
-                continue
-    sys.exit(f"Ports {start}-{start + 19} are all in use. Close other copies of the app and try again.")
-
-
-def main():
-    parser = argparse.ArgumentParser(description="COMP3278 starter kit")
-    parser.add_argument("--port", type=int, default=5050, help="first port to try (default 5050)")
-    parser.add_argument("--no-browser", action="store_true", help="do not open a browser window")
-    args = parser.parse_args()
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(line_buffering=True)  # show messages immediately
-
-    port = free_port(args.port)
-    url = f"http://127.0.0.1:{port}"
-    print("=" * 64)
-    if port != args.port:
-        print(f"  Port {args.port} is busy: another copy of the app is probably still")
-        print(f"  running. This copy uses port {port} instead; close the other one")
-        print("  (its terminal window) to avoid looking at the wrong copy.")
-        print()
-    print(f"  Your app is running at   {url}")
-    print("  Keep this window open while you use the app.")
-    print("  To stop the app: press Ctrl+C here, or close this window.")
-    if not db.exists():
-        print()
-        print("  database/app.db does not exist yet. Build it first: open a")
-        print("  terminal in the starter-kit folder and run")
-        print(f"      {db.BUILD_COMMAND}")
-    print("=" * 64)
-
-    try:  # hide Flask's own start-up text; our message above replaces it
-        import flask.cli
-        import werkzeug.serving
-        flask.cli.show_server_banner = lambda *a, **k: None
-        werkzeug.serving.BaseWSGIServer.log_startup = lambda self: None
-    except (ImportError, AttributeError):
-        pass
-
-    if not args.no_browser:
-        threading.Timer(1.2, webbrowser.open, [url]).start()
-    app.run(host="127.0.0.1", port=port, debug=False)
+app = create_app()
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=5050)
+    arguments = parser.parse_args()
+    app.run(host="127.0.0.1", port=arguments.port)
