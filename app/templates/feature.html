@@ -63,11 +63,11 @@
             {% if submitted and not error and not field_errors and rows %}
                 {% if feature.slug == 'customer-bills' and not truncated %}
                     <div class="bill-summary">
-                        <span class="summary-value">{{ rows|length }}</span>
-                        <span class="summary-label">{{ 'reservation' if rows|length == 1 else 'reservations' }}</span>
+                        <span class="summary-value">{{ total }}</span>
+                        <span class="summary-label">{{ 'reservation' if total == 1 else 'reservations' }}</span>
                     </div>
                 {% else %}
-                    <span class="result-count">{{ rows|length }} {% if rows|length == 1 %}match{% else %}matches{% endif %}{% if truncated %} shown{% endif %}</span>
+                    <span class="result-count">{{ total }} {% if total == 1 %}match{% else %}matches{% endif %}{% if truncated %} shown{% endif %}</span>
                 {% endif %}
             {% endif %}
         </div>
@@ -82,18 +82,32 @@
                 <p>Try changing your filters.</p>
             </div>
         {% else %}
+            <form class="table-controls" method="get" action="{{ url_for('feature', slug=feature.slug) }}">
+                {% for name, value in values.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+                {% if sort is not none %}<input type="hidden" name="sort" value="{{ sort }}"><input type="hidden" name="order" value="{{ order }}">{% endif %}
+                <label for="page-size">Rows per page
+                    <select id="page-size" name="per_page">
+                        {% for size in (10, 25, 50) %}<option value="{{ size }}"{% if size == per_page %} selected{% endif %}>{{ size }}</option>{% endfor %}
+                    </select>
+                </label>
+                <button class="button" type="submit">Apply</button>
+                <a class="button" id="download-csv" href="{{ result_url(download='csv') }}" title="Download all {{ total }} returned rows">Download CSV</a>
+            </form>
+            {% if truncated %}<p class="field-hint">Showing the first {{ total }} results. Narrow your filters to see more.</p>{% endif %}
             <div class="table-wrap" role="region" aria-label="Lookup results" tabindex="0">
                 <table>
                     <thead>
                         <tr>
                             {% for column in columns %}
-                                <th scope="col"{% if rows[0][loop.index0] is number %} class="numeric"{% endif %}{% if column == 'Reservation ID' %} aria-label="{{ column }}"{% endif %}>
+                                <th scope="col"{% if rows[0][loop.index0] is number %} class="numeric"{% endif %}{% if sort == loop.index0 %} aria-sort="{{ 'descending' if order == 'desc' else 'ascending' }}"{% endif %}>
+                                    <a class="table-sort" aria-label="Sort by {{ column }}" href="{{ result_url(sort=loop.index0, order='desc' if sort == loop.index0 and order == 'asc' else 'asc') }}">
                                     {%- if column == 'Reservation ID' -%}
                                         <span class="heading-full">{{ column }}</span>
                                         <span class="heading-compact" aria-hidden="true">ID</span>
                                     {%- else -%}
                                         {{ column }}
                                     {%- endif -%}
+                                    </a>
                                 </th>
                             {% endfor %}
                         </tr>
@@ -120,6 +134,13 @@
                     </tbody>
                 </table>
             </div>
+            {% if pages > 1 %}
+            <nav class="table-controls" aria-label="Result pages">
+                {% if page > 1 %}<a class="button" href="{{ result_url(page=page - 1) }}" rel="prev">Previous</a>{% else %}<button class="button" type="button" disabled>Previous</button>{% endif %}
+                <span>Page {{ page }} of {{ pages }}</span>
+                {% if page < pages %}<a class="button" href="{{ result_url(page=page + 1) }}" rel="next">Next</a>{% else %}<button class="button" type="button" disabled>Next</button>{% endif %}
+            </nav>
+            {% endif %}
         {% endif %}
     </section>
 {% endblock %}

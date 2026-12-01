@@ -52,6 +52,8 @@ If `sqlite3` is unavailable on Windows, place `sqlite3.exe` in the project folde
 - Open **Dietary tags** and select **Vegan** to find **Green Fork** using a join.
 - Open **Dish search** and enter **noodle** to find **Wonton Noodle Soup**.
 
+Click a result column heading to sort, choose 10/25/50 rows per page and click **Apply**, or use **Download CSV** to export all returned rows (up to 500), including other pages. These controls work without JavaScript.
+
 ## Implementation
 
 This is the project’s Option B Flask app. Each feature runs one parameterized result query from [`app/queries.py`](app/queries.py) against `database/app.db`. The app opens SQLite in read-only mode. See the [ER diagram](er_diagram.png) and [schema](database/schema.sql) for the database design.

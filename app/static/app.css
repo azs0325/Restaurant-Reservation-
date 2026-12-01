@@ -429,6 +429,32 @@ button, input, select { font: inherit; }
 .table-wrap time span { white-space: nowrap; }
 .cell-null { color: var(--quiet); }
 
+.table-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    margin-block: 12px;
+    color: var(--muted);
+    font-size: .8125rem;
+}
+
+.table-controls select {
+    margin-inline-start: 6px;
+    padding: 8px;
+    border: 1px solid var(--control);
+    border-radius: 5px;
+    color: var(--ink);
+    background: var(--surface);
+}
+
+.table-controls button[type="submit"] { margin-inline-end: auto; }
+.table-sort { color: inherit; text-decoration: none; }
+.table-sort::after { content: " ↕"; }
+[aria-sort="ascending"] .table-sort::after { content: " ↑"; }
+[aria-sort="descending"] .table-sort::after { content: " ↓"; }
+
 .empty-state {
     border-block: 1px solid var(--rule);
     padding-block: 19px 23px;

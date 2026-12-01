@@ -1,12 +1,14 @@
 """Local restaurant reservation lookups for COMP3278."""
 
 import argparse
+import csv
+import io
 import math
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass, replace
 
-from flask import Flask, abort, render_template, request
+from flask import Flask, Response, abort, render_template, request, url_for
 
 import db
 import queries
@@ -231,16 +233,50 @@ def create_app():
                     error = "The database could not run this lookup. Rebuild it if the problem persists."
                     status = 503
 
+        truncated = len(rows) > MAX_RESULT_ROWS
+        rows = rows[:MAX_RESULT_ROWS]
+        sort = request.args.get("sort", type=int)
+        order = "desc" if request.args.get("order") == "desc" else "asc"
+        if sort is not None and 0 <= sort < len(selected.columns):
+            def sort_key(row):
+                value = row[sort]
+                return (value is None, value.casefold() if isinstance(value, str) else value)
+            rows.sort(key=sort_key, reverse=order == "desc")
+        else:
+            sort = None
+
+        if request.args.get("download") == "csv" and not (error or errors):
+            output = io.StringIO(newline="")
+            writer = csv.writer(output)
+            writer.writerow(selected.columns)
+            writer.writerows(rows)
+            return Response("\ufeff" + output.getvalue(), mimetype="text/csv",
+                            headers={"Content-Disposition": f'attachment; filename="{slug}.csv"'})
+
+        total = len(rows)
+        per_page = request.args.get("per_page", 10, type=int)
+        if per_page not in (10, 25, 50):
+            per_page = 10
+        pages = max(1, math.ceil(total / per_page))
+        page = max(1, min(request.args.get("page", 1, type=int), pages))
+
+        def result_url(**changes):
+            return url_for("feature", slug=slug, **{
+                **values, "sort": sort, "order": order, "per_page": per_page, **changes,
+            })
+
         return render_template(
             "feature.html",
             feature=selected,
             values=values,
-            rows=rows[:MAX_RESULT_ROWS],
+            rows=rows[(page - 1) * per_page:page * per_page],
             columns=selected.columns,
             error=error,
             field_errors=errors,
             submitted=submitted,
-            truncated=len(rows) > MAX_RESULT_ROWS,
+            truncated=truncated,
+            total=total, page=page, pages=pages, per_page=per_page,
+            sort=sort, order=order, result_url=result_url,
         ), status
 
     @app.errorhandler(404)
